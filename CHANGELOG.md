@@ -1,3 +1,12 @@
+# [0.13.0](https://github.com/nestoca/joy-operator/compare/v0.12.0...v0.13.0) (2026-12-04)
+
+
+### Features
+
+* **PTL-7370:** upgrade joy dependency ([06130d2](https://github.com/nestoca/joy-operator/commit/06130d2336f5ef388b001c42198fd2449b51e439))
+
+
+
 # [0.12.0](https://github.com/nestoca/joy-operator/compare/v0.11.0...v0.12.0) (2026-11-27)
 
 
