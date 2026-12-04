@@ -7,7 +7,7 @@ require (
 	github.com/davidmdm/x/xcontainer v0.0.4
 	github.com/davidmdm/x/xcontext v0.0.4
 	github.com/davidmdm/x/xsync v0.0.4
-	github.com/nestoca/joy v0.110.1-rc1
+	github.com/nestoca/joy v0.110.1
 	github.com/stretchr/testify v1.12.1
 	github.com/yokecd/yoke v0.23.0
 	go.yaml.in/yaml/v3 v3.0.6
