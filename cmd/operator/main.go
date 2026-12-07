@@ -75,17 +75,19 @@ func run() (err error) {
 		Namespace: cfg.ServiceNamespace,
 	})()
 
+	managedEnvs := xcontainer.ToSet(slices.Collect(maps.Keys(cfg.EnvDestinations)))
+
 	controller := ctrl.NewController(ctrl.Params{
 		Client:      client,
 		Logger:      logger.With("component", "controller"),
 		Concurrency: cfg.Concurrency,
 	})
 
-	managedEnvs := xcontainer.ToSet(slices.Collect(maps.Keys(cfg.EnvDestinations)))
 	if err := controller.Register(
+		ctx,
 		ctrl.Entry{
 			GroupKind: v1alpha1.EnvironmentGK,
-			Funcs: EnvironmentReconciler(EnvironmentReconcilerParams{
+			Handler: EnvironmentReconciler(EnvironmentReconcilerParams{
 				CatalogName: cfg.CatalogName,
 				Pull:        cfg.Pull,
 				ManagedEnvs: managedEnvs,
@@ -94,7 +96,7 @@ func run() (err error) {
 		},
 		ctrl.Entry{
 			GroupKind: v1alpha1.ReleaseGK,
-			Funcs: ReleaseReconciler(ReleaseReconcilerParams{
+			Handler: ReleaseReconciler(ReleaseReconcilerParams{
 				ChartSource: ChartSource{
 					Root:   cfg.ChartCacheDir,
 					Puller: MakeChartPuller(logger),
@@ -103,16 +105,17 @@ func run() (err error) {
 				CatalogName:          cfg.CatalogName,
 				Streams:              cfg.Streams,
 				RevisionHistoryLimit: cfg.ApplicationRevisionHistoryLimit,
+				GlobalLabels:         cfg.Labels,
 			}),
 			Filter: func(event ctrl.Event) bool { return managedEnvs.Has(event.Namespace) },
 		},
 		ctrl.Entry{
 			GroupKind: v1alpha1.ProjectGK,
-			Funcs:     ProjectReconciler(),
+			Handler:   ProjectReconciler(),
 		},
 		ctrl.Entry{
 			GroupKind: v1alpha1.CatalogGK,
-			Funcs: CatalogReconciler(CatalogReconcilerParams{
+			Handler: CatalogReconciler(CatalogReconcilerParams{
 				CatalogName:      cfg.CatalogName,
 				EnvSourcePattern: cfg.EnvSourcePattern,
 				Pull:             cfg.Pull,
@@ -120,8 +123,16 @@ func run() (err error) {
 			}),
 			Filter: func(event ctrl.Event) bool { return event.Name == cfg.CatalogName },
 		},
+		ctrl.Entry{
+			GroupKind: v1alpha1.OverlayGK,
+			Handler:   OverlayReconciler(OverlayReconcilerParams{CatalogName: cfg.CatalogName}),
+		},
 	); err != nil {
 		return fmt.Errorf("failed to register reconcilers: %w", err)
+	}
+
+	if err := controller.SyncAllCache(ctx); err != nil {
+		return fmt.Errorf("failed to sync controller cache before start: %w", err)
 	}
 
 	var wg sync.WaitGroup
