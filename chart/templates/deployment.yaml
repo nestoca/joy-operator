@@ -84,6 +84,10 @@ spec:
             {{- end }}
             - name: STREAMS
               value: {{ (default .Values.controller.streams list) | join "," | quote }}
+            {{- with .Values.overlayLabels }}
+            - name: OVERLAY_LABELS
+              value: | {{- toYaml . | nindent 16 }}
+            {{- end }}
           volumeMounts:
             - name: helm-cache
               mountPath: /helm/cache
