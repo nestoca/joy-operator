@@ -7,9 +7,9 @@ require (
 	github.com/davidmdm/x/xcontainer v0.0.4
 	github.com/davidmdm/x/xcontext v0.0.4
 	github.com/davidmdm/x/xsync v0.0.4
-	github.com/nestoca/joy v0.110.1
+	github.com/nestoca/joy v0.111.0
 	github.com/stretchr/testify v1.12.1
-	github.com/yokecd/yoke v0.23.0
+	github.com/yokecd/yoke v0.23.3
 	go.yaml.in/yaml/v3 v3.0.6
 	golang.org/x/crypto v0.59.0
 	k8s.io/api v0.37.3
@@ -38,6 +38,7 @@ require (
 	github.com/davidmdm/x/xruntime v0.0.6 // indirect
 	github.com/emicklei/go-restful/v3 v3.13.0 // indirect
 	github.com/emicklei/proto v1.14.2 // indirect
+	github.com/evanphx/json-patch/v5 v5.9.11 // indirect
 	github.com/fxamacker/cbor/v2 v2.9.1 // indirect
 	github.com/go-errors/errors v1.4.2 // indirect
 	github.com/go-git/gcfg v1.5.1-0.20230307220236-3a3c6141e376 // indirect

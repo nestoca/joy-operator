@@ -239,6 +239,93 @@ spec:
       served: true
       storage: true
 ---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  annotations:
+    helm.sh/resource-policy: keep
+  name: overlays.joy.nesto.ca
+spec:
+  group: joy.nesto.ca
+  names:
+    kind: Overlay
+    listKind: OverlayList
+    plural: overlays
+    singular: overlay
+  scope: Cluster
+  versions:
+    - name: v1alpha1
+      schema:
+        openAPIV3Schema:
+          properties:
+            spec:
+              properties:
+                patch:
+                  properties:
+                    json:
+                      items:
+                        properties:
+                          from:
+                            type: string
+                          op:
+                            enum:
+                              - add
+                              - remove
+                              - replace
+                              - copy
+                              - move
+                              - test
+                            type: string
+                          path:
+                            type: string
+                          value:
+                            x-kubernetes-preserve-unknown-fields: true
+                        required:
+                          - op
+                          - path
+                        type: object
+                      type: array
+                    merge:
+                      type: object
+                      x-kubernetes-preserve-unknown-fields: true
+                  type: object
+                  x-kubernetes-validations:
+                    - message: json and merge patches are mutually exclusive and one is required
+                      rule: has(self.json) != has(self.merge)
+                priority:
+                  type: integer
+                selector:
+                  properties:
+                    matchExpressions:
+                      items:
+                        properties:
+                          key:
+                            type: string
+                          operator:
+                            type: string
+                          values:
+                            items:
+                              type: string
+                            type: array
+                        required:
+                          - key
+                          - operator
+                        type: object
+                      type: array
+                    matchLabels:
+                      additionalProperties:
+                        type: string
+                      type: object
+                  type: object
+              required:
+                - priority
+              type: object
+          required:
+            - spec
+          type: object
+      served: true
+      storage: true
+---
 # Source: joy-operator-chart/templates/deployment.yaml
 apiVersion: apps/v1
 kind: Deployment
@@ -438,6 +525,34 @@ kind: ClusterRole
 metadata:
   labels:
     nesto.ca/test: test
+  name: my-release-overlays
+rules:
+  - apiGroups:
+      - joy.nesto.ca
+    resources:
+      - overlays
+    verbs:
+      - get
+      - list
+      - watch
+      - update
+      - patch
+      - delete
+  - apiGroups:
+      - joy.nesto.ca
+    resources:
+      - overlays/status
+      - overlays/finalizers
+    verbs:
+      - get
+      - update
+      - patch
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  labels:
+    nesto.ca/test: test
   name: my-release-namespaces
 rules:
   - apiGroups:
@@ -507,6 +622,21 @@ roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: ClusterRole
   name: my-release-releases
+subjects:
+  - kind: ServiceAccount
+    name: my-release
+    namespace: my-namespace
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  labels:
+    nesto.ca/test: test
+  name: my-release-overlays
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: my-release-overlays
 subjects:
   - kind: ServiceAccount
     name: my-release
