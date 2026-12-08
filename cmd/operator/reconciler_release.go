@@ -14,6 +14,7 @@ import (
 
 	kerrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/labels"
 
 	"github.com/nestoca/joy/api/v1alpha1"
 	joy "github.com/nestoca/joy/pkg"
@@ -33,133 +34,172 @@ type ReleaseReconcilerParams struct {
 	EnvDestinations      map[string]argocd.ApplicationDestination
 	Streams              []string
 	RevisionHistoryLimit int
+	GlobalLabels         map[string]string
 }
 
 const finalizerPruneRelease = "joy.nesto.ca/prune-release"
 
-func ReleaseReconciler(params ReleaseReconcilerParams) ctrl.Funcs {
-	return ctrl.Funcs{
-		Handler: func(ctx context.Context, event ctrl.Event) (ctrl.Result, error) {
-			destination, ok := params.EnvDestinations[event.Namespace]
-			if !ok {
-				return ctrl.Result{}, ctrl.Terminalf("release with unmanaged environment: %v", event.Namespace)
-			}
+func ReleaseReconciler(params ReleaseReconcilerParams) ctrl.HandleFunc {
+	return func(ctx context.Context, event ctrl.Event) (ctrl.Result, error) {
+		destination, ok := params.EnvDestinations[event.Namespace]
+		if !ok {
+			return ctrl.Result{}, ctrl.Terminalf("release with unmanaged environment: %v", event.Namespace)
+		}
 
-			releaseCache := ctrl.CacheFromEvent[v1alpha1.Release](ctx, event)
-			releaseIntf := ctrl.Client(ctx).TypedInterface[v1alpha1.Release](v1alpha1.ReleaseGVR).Namespace(event.Namespace)
+		releaseCache := ctrl.CacheFromEvent[v1alpha1.Release](ctx, event)
+		releaseIntf := ctrl.Client(ctx).TypedInterface[v1alpha1.Release](v1alpha1.ReleaseGVR).Namespace(event.Namespace)
 
-			release, err := releaseCache.Get(event.Name)
+		release, err := releaseCache.Get(event.Name)
+		if kerrors.IsNotFound(err) {
+			// If the release is no longer in the cache, a deletion event happened. However, that doesn't mean that the release doesn't yet
+			// still exist in etcd with a deletion timestamp and finalizer. In order to handle cleanup, we need to check its live state.
+			release, err = releaseIntf.Get(ctx, event.Name, metav1.GetOptions{})
+		}
+		if err != nil {
 			if kerrors.IsNotFound(err) {
-				// If the release is no longer in the cache, a deletion event happened. However, that doesn't mean that the release doesn't yet
-				// still exist in etcd with a deletion timestamp and finalizer. In order to handle cleanup, we need to check its live state.
-				release, err = releaseIntf.Get(ctx, event.Name, metav1.GetOptions{})
-			}
-			if err != nil {
-				if kerrors.IsNotFound(err) {
-					return ctrl.Result{}, nil
-				}
-				return ctrl.Result{}, fmt.Errorf("failed to get release: %w", err)
-			}
-
-			envCache := ctrl.Cache[v1alpha1.Environment](ctx, v1alpha1.EnvironmentGK, "")
-			release.Environment, err = envCache.Get(release.Namespace)
-			if err != nil {
-				return ctrl.Result{}, fmt.Errorf("failed to get environment: %w", err)
-			}
-
-			projectCache := ctrl.Cache[v1alpha1.Project](ctx, v1alpha1.ProjectGK, "")
-
-			release.Project, err = projectCache.Get(release.Spec.Project)
-			if err != nil {
-				return ctrl.Result{}, fmt.Errorf("failed to get project: %w", err)
-			}
-
-			var (
-				isDeleted                = !release.DeletionTimestamp.IsZero()
-				hasPruneReleaseFinalizer = slices.Contains(release.Finalizers, finalizerPruneRelease)
-				shouldPrune              = release.Annotations[v1alpha1.PruneArgoAnnotation] == "true" || release.Labels[v1alpha1.PreviewLabel] == "true"
-			)
-
-			switch {
-			case shouldPrune && !hasPruneReleaseFinalizer:
-				release.Finalizers = append(release.Finalizers, finalizerPruneRelease)
-				if _, err := releaseIntf.Update(ctx, release, metav1.UpdateOptions{FieldManager: joyOperator}); err != nil {
-					return ctrl.Result{}, fmt.Errorf("failed to add prune-release finalizer: %w", err)
-				}
 				return ctrl.Result{}, nil
-			case !shouldPrune && hasPruneReleaseFinalizer:
+			}
+			return ctrl.Result{}, fmt.Errorf("failed to get release: %w", err)
+		}
+
+		envCache := ctrl.Cache[v1alpha1.Environment](ctx, v1alpha1.EnvironmentGK, "")
+		release.Environment, err = envCache.Get(release.Namespace)
+		if err != nil {
+			return ctrl.Result{}, fmt.Errorf("failed to get environment: %w", err)
+		}
+
+		projectCache := ctrl.Cache[v1alpha1.Project](ctx, v1alpha1.ProjectGK, "")
+
+		release.Project, err = projectCache.Get(release.Spec.Project)
+		if err != nil {
+			return ctrl.Result{}, fmt.Errorf("failed to get project: %w", err)
+		}
+
+		var (
+			isDeleted                = !release.DeletionTimestamp.IsZero()
+			hasPruneReleaseFinalizer = slices.Contains(release.Finalizers, finalizerPruneRelease)
+			shouldPrune              = release.Annotations[v1alpha1.PruneArgoAnnotation] == "true" || release.Labels[v1alpha1.PreviewLabel] == "true"
+		)
+
+		switch {
+		case shouldPrune && !hasPruneReleaseFinalizer:
+			release.Finalizers = append(release.Finalizers, finalizerPruneRelease)
+			if _, err := releaseIntf.Update(ctx, release, metav1.UpdateOptions{FieldManager: joyOperator}); err != nil {
+				return ctrl.Result{}, fmt.Errorf("failed to add prune-release finalizer: %w", err)
+			}
+			return ctrl.Result{}, nil
+		case !shouldPrune && hasPruneReleaseFinalizer:
+			release.Finalizers = slices.DeleteFunc(release.Finalizers, func(finalizer string) bool { return finalizer == finalizerPruneRelease })
+			if _, err := releaseIntf.Update(ctx, release, metav1.UpdateOptions{FieldManager: joyOperator}); err != nil {
+				return ctrl.Result{}, fmt.Errorf("failed to remove prune-release finalizer: %w", err)
+			}
+			return ctrl.Result{}, nil
+		}
+
+		appIntf := ctrl.Client(ctx).TypedInterface[argocd.Application](argocd.ApplicationGVR).Namespace("argocd")
+
+		if isDeleted && shouldPrune {
+			if err := appIntf.Delete(ctx, appName(release), metav1.DeleteOptions{}); err != nil && !kerrors.IsNotFound(err) {
+				return ctrl.Result{}, fmt.Errorf("failed to delete application: %w", err)
+			}
+			if hasPruneReleaseFinalizer {
 				release.Finalizers = slices.DeleteFunc(release.Finalizers, func(finalizer string) bool { return finalizer == finalizerPruneRelease })
 				if _, err := releaseIntf.Update(ctx, release, metav1.UpdateOptions{FieldManager: joyOperator}); err != nil {
-					return ctrl.Result{}, fmt.Errorf("failed to remove prune-release finalizer: %w", err)
+					return ctrl.Result{}, fmt.Errorf("failed to remove prune-release finalizer post app deletion: %w", err)
 				}
-				return ctrl.Result{}, nil
 			}
-
-			appIntf := ctrl.Client(ctx).TypedInterface[argocd.Application](argocd.ApplicationGVR).Namespace("argocd")
-
-			if isDeleted && shouldPrune {
-				if err := appIntf.Delete(ctx, appName(release), metav1.DeleteOptions{}); err != nil && !kerrors.IsNotFound(err) {
-					return ctrl.Result{}, fmt.Errorf("failed to delete application: %w", err)
-				}
-				if hasPruneReleaseFinalizer {
-					release.Finalizers = slices.DeleteFunc(release.Finalizers, func(finalizer string) bool { return finalizer == finalizerPruneRelease })
-					if _, err := releaseIntf.Update(ctx, release, metav1.UpdateOptions{FieldManager: joyOperator}); err != nil {
-						return ctrl.Result{}, fmt.Errorf("failed to remove prune-release finalizer post app deletion: %w", err)
-					}
-				}
-				return ctrl.Result{}, nil
-			}
-
-			catalogCache := ctrl.Cache[v1alpha1.Catalog](ctx, v1alpha1.CatalogGK, "")
-
-			catalog, err := catalogCache.Get(params.CatalogName)
-			if err != nil {
-				return ctrl.Result{}, ctrl.Terminalf("failed to get catalog: %w", err)
-			}
-
-			chartCache := helm.ChartCache{
-				Refs:            catalog.Spec.Charts.Refs,
-				DefaultChartRef: catalog.Spec.Charts.Default,
-				Root:            params.ChartSource.Root,
-				Puller:          params.ChartSource.Puller,
-			}
-
-			chartFS, err := chartCache.GetReleaseChartFS(ctx, release)
-			if err != nil {
-				return ctrl.Result{}, fmt.Errorf("failed to get release chart filesystem: %w", err)
-			}
-
-			values, err := joy.ComputeReleaseValues(release, chartFS)
-			if err != nil {
-				return ctrl.Result{}, ctrl.Terminalf("failed to compute release values: %w", err)
-			}
-
-			valuesBytes, err := yaml.Marshal(values)
-			if err != nil {
-				return ctrl.Result{}, ctrl.Terminalf("failed to marshal release values: %w", err)
-			}
-
-			app := renderReleaseApplication(RenderApplicationParams{
-				Release:              release,
-				Destination:          destination,
-				Values:               valuesBytes,
-				Chart:                chartFS.Chart,
-				Streams:              params.Streams,
-				RevisionHistoryLimit: params.RevisionHistoryLimit,
-			})
-
-			if _, err := appIntf.Apply(ctx, &app, metav1.ApplyOptions{FieldManager: joyOperator, Force: true}); err != nil {
-				return ctrl.Result{}, fmt.Errorf("failed to apply application: %w", err)
-			}
-
 			return ctrl.Result{}, nil
-		},
+		}
+
+		catalogCache := ctrl.Cache[v1alpha1.Catalog](ctx, v1alpha1.CatalogGK, "")
+
+		catalog, err := catalogCache.Get(params.CatalogName)
+		if err != nil {
+			return ctrl.Result{}, ctrl.Terminalf("failed to get catalog: %w", err)
+		}
+
+		chartCache := helm.ChartCache{
+			Refs:            catalog.Spec.Charts.Refs,
+			DefaultChartRef: catalog.Spec.Charts.Default,
+			Root:            params.ChartSource.Root,
+			Puller:          params.ChartSource.Puller,
+		}
+
+		chartFS, err := chartCache.GetReleaseChartFS(ctx, release)
+		if err != nil {
+			return ctrl.Result{}, fmt.Errorf("failed to get release chart filesystem: %w", err)
+		}
+
+		appLabels := mergeMaps(
+			release.Environment.Labels,
+			release.Project.Labels,
+			release.Labels,
+			map[string]string{
+				"nesto.ca/release": "true",
+				"nesto.ca/env":     release.Environment.Name,
+				"nesto.ca/project": release.Project.Name,
+				"nesto.ca/version": release.Spec.Version,
+				"nesto.ca/repository": func() string {
+					before, repo, ok := strings.Cut(release.Project.Spec.Repository, "/")
+					if ok {
+						return repo
+					}
+					return cmp.Or(before, release.Name)
+				}(),
+				"nesto.ca/stream": func() string {
+					for _, owner := range release.Project.Spec.Owners {
+						if slices.Contains(params.Streams, owner) {
+							return owner
+						}
+					}
+					return "lost"
+				}(),
+			},
+			params.GlobalLabels,
+		)
+
+		overlays, err := ctrl.Cache[v1alpha1.Overlay](ctx, v1alpha1.OverlayGK, metav1.NamespaceAll).List(labels.Everything())
+		if err != nil {
+			return ctrl.Result{}, fmt.Errorf("failed to list overlays: %w", err)
+		}
+
+		overlays, err = v1alpha1.Overlays(overlays).Match(appLabels)
+		if err != nil {
+			return ctrl.Result{}, fmt.Errorf("failed to match overlays: %w", err)
+		}
+
+		values, err := joy.ComputeReleaseValues(release, overlays, chartFS)
+		if err != nil {
+			return ctrl.Result{}, ctrl.Terminalf("failed to compute release values: %w", err)
+		}
+
+		valuesBytes, err := yaml.Marshal(values)
+		if err != nil {
+			return ctrl.Result{}, ctrl.Terminalf("failed to marshal release values: %w", err)
+		}
+
+		app := renderReleaseApplication(RenderApplicationParams{
+			Release:              release,
+			Destination:          destination,
+			Values:               valuesBytes,
+			Labels:               appLabels,
+			Chart:                chartFS.Chart,
+			Streams:              params.Streams,
+			RevisionHistoryLimit: params.RevisionHistoryLimit,
+		})
+
+		if _, err := appIntf.Apply(ctx, &app, metav1.ApplyOptions{FieldManager: joyOperator, Force: true}); err != nil {
+			return ctrl.Result{}, fmt.Errorf("failed to apply application: %w", err)
+		}
+
+		return ctrl.Result{}, nil
 	}
 }
 
 type RenderApplicationParams struct {
 	Release              *v1alpha1.Release
 	Destination          argocd.ApplicationDestination
+	Labels               map[string]string
 	Values               []byte
 	Chart                helm.Chart
 	Streams              []string
@@ -167,37 +207,6 @@ type RenderApplicationParams struct {
 }
 
 func renderReleaseApplication(params RenderApplicationParams) argocd.Application {
-	//  In the future we may want to make the joy-operator less nesto-specific.
-	//  The current implementation is a direct mapping of an internal nesto argocd AppSet that the operator would deprecate.
-	//  Ideally labels and annotations should be controlled at the release level or configurable by the operator.
-	//  Allowing nesto to create the labels/annotations it needs, but also make it viable as a standalone project.
-	//
-	//  Also we may wish to make the labels and annotations joy specific.
-	//  IE:
-	//
-	// 		Labels: copyMaps(
-	// 		params.Release.Labels,
-	// 		map[string]string{
-	// 			"joy.nesto.ca/release":    params.Release.Name,
-	// 			"joy.nesto.ca/env":        params.Release.Environment.Name,
-	// 			"joy.nesto.ca/project":    params.Release.Project.Name,
-	// 			"joy.nesto.ca/repository": params.Release.Project.Spec.Repository,
-	// 			"joy.nesto.ca/owner": func() string {
-	// 				if len(params.Release.Project.Spec.Owners) == 0 {
-	// 					return ""
-	// 				}
-	// 				return params.Release.Environment.Spec.Owners[0]
-	// 			}(),
-	// 		},
-	// 	),
-	// 	Annotations: copyMaps(
-	// 		knownAnnotationMappings(params.Release.Annotations), // TODO: maybe axe this concept?
-	// 		params.DefaultAnnotations,
-	// 		params.Release.Annotations,
-	// 		map[string]string{"joy.nesto.ca/version": params.Release.Spec.Version},
-	// 	),
-	// },
-
 	return argocd.Application{
 		TypeMeta: metav1.TypeMeta{
 			Kind:       "Application",
@@ -207,32 +216,20 @@ func renderReleaseApplication(params RenderApplicationParams) argocd.Application
 			Name:       appName(params.Release),
 			Namespace:  "argocd",
 			Finalizers: []string{"resources-finalizer.argocd.argoproj.io"},
-			Labels: mergeMaps(
-				params.Release.Environment.Labels,
-				params.Release.Project.Labels,
-				params.Release.Labels,
-				map[string]string{
-					"nesto.ca/release": "true",
-					"nesto.ca/env":     params.Release.Environment.Name,
-					"nesto.ca/project": params.Release.Project.Name,
-					"nesto.ca/version": params.Release.Spec.Version,
-					"nesto.ca/repository": func() string {
-						before, repo, ok := strings.Cut(params.Release.Project.Spec.Repository, "/")
-						if ok {
-							return repo
-						}
-						return cmp.Or(before, params.Release.Name)
-					}(),
-					"nesto.ca/stream": func() string {
-						for _, owner := range params.Release.Project.Spec.Owners {
-							if slices.Contains(params.Streams, owner) {
-								return owner
-							}
-						}
-						return "lost"
-					}(),
-				},
-			),
+			Labels:     params.Labels,
+			//  In the future we may want to make the joy-operator less nesto-specific.
+			//  The current implementation is a direct mapping of an internal nesto argocd AppSet that the operator would deprecate.
+			//  Ideally labels and annotations should be controlled at the release level or configurable by the operator.
+			//  Allowing nesto to create the labels/annotations it needs, but also make it viable as a standalone project.
+			//  Also we may wish to make the labels and annotations joy specific.
+			//  IE:
+			// 	Annotations: copyMaps(
+			// 		knownAnnotationMappings(params.Release.Annotations), // TODO: maybe axe this concept?
+			// 		params.DefaultAnnotations,
+			// 		params.Release.Annotations,
+			// 		map[string]string{"joy.nesto.ca/version": params.Release.Spec.Version},
+			// 	),
+			// },
 			Annotations: map[string]string{
 				"nesto.ca/release-version": params.Release.Spec.Version,
 				"notifications.argoproj.io/subscribe.on-production-release.slack": "notif-releases",

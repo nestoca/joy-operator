@@ -3,6 +3,8 @@ version: latest
 
 commonLabels: {}
 
+overlayLabels: {}
+
 resources: {}
   # limits:
   #   cpu: 200m

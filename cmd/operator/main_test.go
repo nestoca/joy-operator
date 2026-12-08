@@ -44,20 +44,23 @@ import (
 // ChartArgs represent the inputs the joy-operator chart.
 // If we were using yoke this would be baked in, instead of a copy we needed to keep in sync with the chart values.
 // But we can only dream.
-type ChartArgs struct {
-	Image                    string                                   `json:"image"`
-	Version                  string                                   `json:"version"`
-	Controller               ControllerArgs                           `json:"controller"`
-	ExtraVolumes             []corev1.Volume                          `json:"extraVolumes,omitempty"`
-	ExtraVolumeMounts        []corev1.VolumeMount                     `json:"extraVolumeMounts,omitempty"`
-	EnvironmentDestinations  map[string]argocd.ApplicationDestination `json:"environmentDestinations,omitempty"`
-	EnvironmentSourcePattern string                                   `json:"environmentSourcePattern,omitempty"`
-}
-type ControllerArgs struct {
-	PullMode             bool     `json:"pullMode"`
-	Streams              []string `json:"streams"`
-	RevisionHistoryLimit int      `json:"revisionHistoryLimit,omitempty"`
-}
+type (
+	ChartArgs struct {
+		Image                    string                                   `json:"image"`
+		Version                  string                                   `json:"version"`
+		Controller               ControllerArgs                           `json:"controller"`
+		ExtraVolumes             []corev1.Volume                          `json:"extraVolumes,omitempty"`
+		ExtraVolumeMounts        []corev1.VolumeMount                     `json:"extraVolumeMounts,omitempty"`
+		EnvironmentDestinations  map[string]argocd.ApplicationDestination `json:"environmentDestinations,omitempty"`
+		EnvironmentSourcePattern string                                   `json:"environmentSourcePattern,omitempty"`
+		OverlayLabels            map[string]string                        `json:"overlayLabels"`
+	}
+	ControllerArgs struct {
+		PullMode             bool     `json:"pullMode"`
+		Streams              []string `json:"streams"`
+		RevisionHistoryLimit int      `json:"revisionHistoryLimit,omitempty"`
+	}
+)
 
 func GetChartArgs() ChartArgs {
 	return ChartArgs{
@@ -74,10 +77,17 @@ func GetChartArgs() ChartArgs {
 				Namespace: "default",
 			},
 		},
+		OverlayLabels: map[string]string{
+			"region": "foobar",
+		},
 	}
 }
 
 func TestMain(m *testing.M) {
+	if skip, _ := strconv.ParseBool(os.Getenv("SKIP_SETUP")); skip {
+		os.Exit(m.Run())
+	}
+
 	must(withStdio(exec.Command("kind", "delete", "cluster", "--name=joy-operator")).Run())
 	must(withStdio(exec.Command("kind", "create", "cluster", "--name=joy-operator")).Run())
 
@@ -255,7 +265,7 @@ func TestMain(m *testing.M) {
 		pkgCmd.Dir = "./test_data/chart"
 		must(pkgCmd.Run())
 
-		pushCmd := withStdio(exec.Command("helm", "push", "--plain-http", pkg+"-0.1.0.tgz", "oci://localhost:3000"))
+		pushCmd := withStdio(exec.Command("helm", "push", "--plain-http", pkg+"-0.1.0.tgz", "oci://localhost:3000/charts"))
 		pushCmd.Dir = "./test_data/chart"
 		must(pushCmd.Run())
 	}
@@ -348,7 +358,7 @@ func TestHappyReconciliations(t *testing.T) {
 					Refs: map[string]helm.Chart{
 						"default": {
 							Name:     "alpha",
-							RepoURL:  "oci://registry:80",
+							RepoURL:  "oci://registry:80/charts",
 							Version:  "0.1.0",
 							Mappings: map[string]any{},
 						},
@@ -506,6 +516,7 @@ func TestHappyReconciliations(t *testing.T) {
 				t,
 				map[string]string{
 					"some":                "label",
+					"region":              "foobar",
 					"nesto.ca/env":        "staging",
 					"nesto.ca/project":    "test",
 					"nesto.ca/release":    "true",
@@ -527,7 +538,7 @@ func TestHappyReconciliations(t *testing.T) {
 			require.Equal(
 				t,
 				argocd.ApplicationSource{
-					RepoURL:        "oci://registry:80",
+					RepoURL:        "oci://registry:80/charts",
 					TargetRevision: "0.1.0",
 					Chart:          "alpha",
 					Helm: argocd.SourceHelm{
@@ -669,6 +680,47 @@ func TestHappyReconciliations(t *testing.T) {
 		50*time.Millisecond,
 		2*time.Second,
 		"failed to see chartname property updated",
+	)
+
+	overlayIntf := client.TypedInterface[v1alpha1.Overlay](v1alpha1.OverlayGVR)
+
+	_, err = overlayIntf.Create(
+		t.Context(),
+		&v1alpha1.Overlay{
+			APIVersion: v1alpha1.GroupVersion.Identifier(),
+			Kind:       v1alpha1.OverlayKind,
+			ObjectMeta: metav1.ObjectMeta{Name: "foobar"},
+			Spec: v1alpha1.OverlaySpec{
+				Selector: &metav1.LabelSelector{MatchLabels: map[string]string{"region": "foobar"}},
+				Priority: 1,
+				Patch: v1alpha1.OverlayPatch{
+					Merge: map[string]any{"freehand": "inbound from overlay"},
+				},
+			},
+		},
+		metav1.CreateOptions{FieldManager: "e2e-tests"},
+	)
+	require.NoError(t, err)
+
+	EventuallyNoErrorf(
+		t,
+		func() error {
+			app, err := appsIntf.Get(t.Context(), "staging-test", metav1.GetOptions{})
+			if err != nil {
+				return err
+			}
+			var values map[string]any
+			if err := yaml.Unmarshal([]byte(app.Spec.Source.Helm.Values), &values); err != nil {
+				return FatalError{err}
+			}
+			if values["freehand"] != "inbound from overlay" {
+				return fmt.Errorf("freehand property not updated by overlay")
+			}
+			return nil
+		},
+		100*time.Millisecond,
+		15*time.Second,
+		"failed to see overlay applied",
 	)
 
 	// safe to make these assertions without an eventually wrapper since we are running them after the release application got updated.
@@ -836,7 +888,7 @@ func TestReleasePruning(t *testing.T) {
 					Refs: map[string]helm.Chart{
 						"default": {
 							Name:     "alpha",
-							RepoURL:  "oci://registry:80",
+							RepoURL:  "oci://registry:80/charts",
 							Version:  "0.1.0",
 							Mappings: map[string]any{},
 						},

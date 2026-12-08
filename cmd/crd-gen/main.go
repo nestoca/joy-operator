@@ -81,6 +81,16 @@ func run() error {
 			Type:  reflect.TypeFor[v1alpha1.Catalog](),
 			Scope: apiextv1.ClusterScoped,
 		},
+		{
+			Names: apiextv1.CustomResourceDefinitionNames{
+				Plural:   "overlays",
+				Singular: "overlay",
+				Kind:     v1alpha1.OverlayKind,
+				ListKind: "OverlayList",
+			},
+			Type:  reflect.TypeFor[v1alpha1.Overlay](),
+			Scope: apiextv1.ClusterScoped,
+		},
 	} {
 		crd := apiextv1.CustomResourceDefinition{
 			TypeMeta: metav1.TypeMeta{
