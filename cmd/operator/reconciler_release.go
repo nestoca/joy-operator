@@ -67,13 +67,6 @@ func ReleaseReconciler(params ReleaseReconcilerParams) ctrl.Funcs {
 				return ctrl.Result{}, fmt.Errorf("failed to get environment: %w", err)
 			}
 
-			projectCache := ctrl.Cache[v1alpha1.Project](ctx, v1alpha1.ProjectGK, "")
-
-			release.Project, err = projectCache.Get(release.Spec.Project)
-			if err != nil {
-				return ctrl.Result{}, fmt.Errorf("failed to get project: %w", err)
-			}
-
 			var (
 				isDeleted                = !release.DeletionTimestamp.IsZero()
 				hasPruneReleaseFinalizer = slices.Contains(release.Finalizers, finalizerPruneRelease)
@@ -97,9 +90,11 @@ func ReleaseReconciler(params ReleaseReconcilerParams) ctrl.Funcs {
 
 			appIntf := ctrl.Client(ctx).TypedInterface[argocd.Application](argocd.ApplicationGVR).Namespace("argocd")
 
-			if isDeleted && shouldPrune {
-				if err := appIntf.Delete(ctx, appName(release), metav1.DeleteOptions{}); err != nil && !kerrors.IsNotFound(err) {
-					return ctrl.Result{}, fmt.Errorf("failed to delete application: %w", err)
+			if isDeleted {
+				if shouldPrune {
+					if err := appIntf.Delete(ctx, appName(release), metav1.DeleteOptions{}); err != nil && !kerrors.IsNotFound(err) {
+						return ctrl.Result{}, fmt.Errorf("failed to delete application: %w", err)
+					}
 				}
 				if hasPruneReleaseFinalizer {
 					release.Finalizers = slices.DeleteFunc(release.Finalizers, func(finalizer string) bool { return finalizer == finalizerPruneRelease })
@@ -108,6 +103,13 @@ func ReleaseReconciler(params ReleaseReconcilerParams) ctrl.Funcs {
 					}
 				}
 				return ctrl.Result{}, nil
+			}
+
+			projectCache := ctrl.Cache[v1alpha1.Project](ctx, v1alpha1.ProjectGK, "")
+
+			release.Project, err = projectCache.Get(release.Spec.Project)
+			if err != nil {
+				return ctrl.Result{}, fmt.Errorf("failed to get project: %w", err)
 			}
 
 			catalogCache := ctrl.Cache[v1alpha1.Catalog](ctx, v1alpha1.CatalogGK, "")
