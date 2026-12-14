@@ -1,3 +1,13 @@
+# [0.14.0](https://github.com/nestoca/joy-operator/compare/v0.13.0...v0.14.0) (2026-12-14)
+
+
+### Features
+
+* **PLT-7777:** add chart labels to applications ([1a53b79](https://github.com/nestoca/joy-operator/commit/1a53b79c98f85b5da63b5db4137820ec5b3cf124))
+* **PLT-7777:** support overlays ([c7b0c95](https://github.com/nestoca/joy-operator/commit/c7b0c95cadf681a0137537de21c0296e5dc7f422))
+
+
+
 # [0.13.0](https://github.com/nestoca/joy-operator/compare/v0.12.0...v0.13.0) (2026-12-04)
 
 
