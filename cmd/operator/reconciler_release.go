@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"maps"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -154,6 +155,9 @@ func ReleaseReconciler(params ReleaseReconcilerParams) ctrl.HandleFunc {
 					}
 					return "lost"
 				}(),
+				"nesto.ca/chart-repo":    sanitizeLabelValue(chartFS.RepoURL),
+				"nesto.ca/chart-name":    sanitizeLabelValue(chartFS.Name),
+				"nesto.ca/chart-version": chartFS.Version,
 			},
 			params.GlobalLabels,
 		)
@@ -289,3 +293,10 @@ func mergeMaps[K comparable, T any](items ...map[K]T) (result map[K]T) {
 	}
 	return
 }
+
+var sanitizeLabelValue = func() func(string) string {
+	expr := regexp.MustCompile(`[^\w-.]+`)
+	return func(src string) string {
+		return expr.ReplaceAllString(src, "-")
+	}
+}()
