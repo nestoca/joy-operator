@@ -157,7 +157,7 @@ func ReleaseReconciler(params ReleaseReconcilerParams) ctrl.HandleFunc {
 				}(),
 				"nesto.ca/chart-repo":    sanitizeLabelValue(chartFS.RepoURL),
 				"nesto.ca/chart-name":    sanitizeLabelValue(chartFS.Name),
-				"nesto.ca/chart-version": chartFS.Version,
+				"nesto.ca/chart-version": sanitizeLabelValue(chartFS.Version),
 			},
 			params.GlobalLabels,
 		)
