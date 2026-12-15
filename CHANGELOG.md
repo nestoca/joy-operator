@@ -1,3 +1,12 @@
+## [0.14.2](https://github.com/nestoca/joy-operator/compare/v0.14.1...v0.14.2) (2026-12-15)
+
+
+### Bug Fixes
+
+* **PLT-7777:** sanitize label length ([729ea54](https://github.com/nestoca/joy-operator/commit/729ea54dbd784acf231b7eddbdc0e15f651914c9))
+
+
+
 ## [0.14.1](https://github.com/nestoca/joy-operator/compare/v0.14.0...v0.14.1) (2026-12-15)
 
 
