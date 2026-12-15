@@ -63,19 +63,6 @@ func ReleaseReconciler(params ReleaseReconcilerParams) ctrl.HandleFunc {
 			return ctrl.Result{}, fmt.Errorf("failed to get release: %w", err)
 		}
 
-		envCache := ctrl.Cache[v1alpha1.Environment](ctx, v1alpha1.EnvironmentGK, "")
-		release.Environment, err = envCache.Get(release.Namespace)
-		if err != nil {
-			return ctrl.Result{}, fmt.Errorf("failed to get environment: %w", err)
-		}
-
-		projectCache := ctrl.Cache[v1alpha1.Project](ctx, v1alpha1.ProjectGK, "")
-
-		release.Project, err = projectCache.Get(release.Spec.Project)
-		if err != nil {
-			return ctrl.Result{}, fmt.Errorf("failed to get project: %w", err)
-		}
-
 		var (
 			isDeleted                = !release.DeletionTimestamp.IsZero()
 			hasPruneReleaseFinalizer = slices.Contains(release.Finalizers, finalizerPruneRelease)
@@ -99,9 +86,11 @@ func ReleaseReconciler(params ReleaseReconcilerParams) ctrl.HandleFunc {
 
 		appIntf := ctrl.Client(ctx).TypedInterface[argocd.Application](argocd.ApplicationGVR).Namespace("argocd")
 
-		if isDeleted && shouldPrune {
-			if err := appIntf.Delete(ctx, appName(release), metav1.DeleteOptions{}); err != nil && !kerrors.IsNotFound(err) {
-				return ctrl.Result{}, fmt.Errorf("failed to delete application: %w", err)
+		if isDeleted {
+			if shouldPrune {
+				if err := appIntf.Delete(ctx, appName(release), metav1.DeleteOptions{}); err != nil && !kerrors.IsNotFound(err) {
+					return ctrl.Result{}, fmt.Errorf("failed to delete application: %w", err)
+				}
 			}
 			if hasPruneReleaseFinalizer {
 				release.Finalizers = slices.DeleteFunc(release.Finalizers, func(finalizer string) bool { return finalizer == finalizerPruneRelease })
@@ -110,6 +99,19 @@ func ReleaseReconciler(params ReleaseReconcilerParams) ctrl.HandleFunc {
 				}
 			}
 			return ctrl.Result{}, nil
+		}
+
+		projectCache := ctrl.Cache[v1alpha1.Project](ctx, v1alpha1.ProjectGK, "")
+
+		release.Project, err = projectCache.Get(release.Spec.Project)
+		if err != nil {
+			return ctrl.Result{}, fmt.Errorf("failed to get project: %w", err)
+		}
+
+		envCache := ctrl.Cache[v1alpha1.Environment](ctx, v1alpha1.EnvironmentGK, "")
+		release.Environment, err = envCache.Get(release.Namespace)
+		if err != nil {
+			return ctrl.Result{}, fmt.Errorf("failed to get environment: %w", err)
 		}
 
 		catalogCache := ctrl.Cache[v1alpha1.Catalog](ctx, v1alpha1.CatalogGK, "")
@@ -281,7 +283,7 @@ func ValueEqualsOr(m map[string]string, key, expected string, fallback *bool) *b
 }
 
 func appName(release *v1alpha1.Release) string {
-	return fmt.Sprintf("%s-%s", release.Environment.Name, release.Name)
+	return fmt.Sprintf("%s-%s", release.Namespace, release.Name)
 }
 
 func mergeMaps[K comparable, T any](items ...map[K]T) (result map[K]T) {
