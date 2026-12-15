@@ -1,3 +1,12 @@
+## [0.14.1](https://github.com/nestoca/joy-operator/compare/v0.14.0...v0.14.1) (2026-12-15)
+
+
+### Bug Fixes
+
+* **PLT-7777:** sanitize chart version label ([f59e041](https://github.com/nestoca/joy-operator/commit/f59e04127e58f32c4c705be405515c2700ceb676))
+
+
+
 # [0.14.0](https://github.com/nestoca/joy-operator/compare/v0.13.0...v0.14.0) (2026-12-14)
 
 
