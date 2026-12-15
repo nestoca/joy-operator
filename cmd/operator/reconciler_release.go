@@ -295,8 +295,13 @@ func mergeMaps[K comparable, T any](items ...map[K]T) (result map[K]T) {
 }
 
 var sanitizeLabelValue = func() func(string) string {
+	const maxLabelLength = 63
 	expr := regexp.MustCompile(`[^\w-.]+`)
 	return func(src string) string {
-		return expr.ReplaceAllString(src, "-")
+		result := expr.ReplaceAllString(src, "-")
+		if len(result) > maxLabelLength {
+			result = result[:maxLabelLength]
+		}
+		return result
 	}
 }()
