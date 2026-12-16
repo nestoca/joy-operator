@@ -1,3 +1,12 @@
+# [0.15.0](https://github.com/nestoca/joy-operator/compare/v0.14.2...v0.15.0) (2026-12-16)
+
+
+### Features
+
+* **PLT-7443:** run deletion before using project cache ([d5e327b](https://github.com/nestoca/joy-operator/commit/d5e327ba47f9259837fd7ec955b3b61e76d8693c))
+
+
+
 ## [0.14.2](https://github.com/nestoca/joy-operator/compare/v0.14.1...v0.14.2) (2026-12-15)
 
 
